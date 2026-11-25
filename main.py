@@ -128,16 +128,13 @@ def draw_background_pattern(draw, width, height, color, pattern_type):
     faint = (color[0], color[1], color[2], 35)
     font_bg = ImageFont.truetype(FONT_FILE, 70)
     if pattern_type == 0:
-        # علامات % مبعثرة
         positions = [(120, 140), (920, 180), (150, 880), (900, 860), (540, 120)]
         for x, y in positions:
             draw.text((x, y), "%", fill=faint, font=font_bg, anchor="mm")
     elif pattern_type == 1:
-        # دوائر هندسية
         draw.ellipse([-100, -100, 300, 300], outline=faint, width=8)
         draw.ellipse([780, 780, 1180, 1180], outline=faint, width=8)
     else:
-        # خطوط قطرية خفيفة
         for i in range(-height, width, 120):
             draw.line([(i, 0), (i + height, height)], fill=faint, width=4)
 
@@ -150,7 +147,7 @@ def design_coupon_card(row):
     week_num = now.isocalendar()[1]
 
     # 1. التناوب التلقائي بين الأنماط الثلاثة يومياً
-    template_mode = day_of_year % 3  # 0: تذكرة مقصوصة | 1: بطاقة عصرية | 2: هندسي مقسوم
+    template_mode = day_of_year % 3
 
     # 2. قلب الألوان تلقائياً في الأسابيع الزوجية لكسر التكرار
     p_color = hex_to_rgb(row.get("primary_color", "#1E293B"))
@@ -187,44 +184,32 @@ def design_coupon_card(row):
 
     # --- رسم القالب المختار ---
     if template_mode == 0:
-        # النمط 1: تذكرة الخصم المقصوصة (Ticket Style)
         draw.rounded_rectangle([90, 110, W - 90, H - 110], radius=45, fill=card_color, outline=accent_color, width=6)
-        # خط القص المتقطع
         for x in range(130, W - 130, 35):
             draw.line([(x, 670), (x + 18, 670)], fill=(180, 185, 195), width=5)
-        # نصف دوائر جانبية
         draw.ellipse([50, 630, 130, 710], fill=bg_color)
         draw.ellipse([W - 130, 630, W - 50, 710], fill=bg_color)
 
     elif template_mode == 1:
-        # النمط 2: البطاقة العصرية (Modern Card)
         draw.rounded_rectangle([100, 130, W - 100, H - 130], radius=55, fill=card_color)
         draw.rounded_rectangle([100, 130, W - 100, 155], radius=10, fill=accent_color)
 
     else:
-        # النمط 3: التصميم الهندسي المقسوم (Bold Split-Layout)
         draw.rectangle([0, 0, W, 420], fill=accent_color)
         draw.rounded_rectangle([95, 120, W - 95, H - 100], radius=40, fill=card_color, outline=(230, 232, 236), width=4)
 
     # --- إضافة الشعارين في الأعلى ---
-    # 1. شعار حسابك (كوبونات الهبه) في اليمين
     page_logo = prepare_logo(PAGE_LOGO_FILE, size=(155, 155), is_url=False)
     if page_logo:
         img.paste(page_logo, (W - 275, 155), page_logo)
 
-    # 2. شعار البراند (إن وجد في الجدول) في اليسار
     brand_logo = prepare_logo(row.get("brand_logo_url", "").strip(), size=(155, 155), is_url=True)
     if brand_logo:
         img.paste(brand_logo, (125, 155), brand_logo)
 
     # --- النصوص الأساسية ---
-    # اسم البراند
     draw.text((W / 2, 370), ar(row["brand_name"]), fill=text_main, font=f_brand, anchor="mm")
-
-    # قيمة الخصم البارزة
     draw.text((W / 2, 505), ar(row["badge_text"]), fill=accent_color, font=f_discount, anchor="mm")
-
-    # الشارة المتغيرة
     draw.text((W / 2, 615), ar(promo_tag), fill=(110, 118, 130), font=f_tag, anchor="mm")
 
     # صندوق كود الخصم في الأسفل
@@ -251,7 +236,7 @@ def upload_to_imgbb(image_path):
 
 
 def generate_marketing_copy(row):
-    """توليد منشور تسويقي خليجي متجدد الزاوية يومياً"""
+    """توليد منشور تسويقي خليجي متجدد مع اكتشاف تلقائي للنموذج المتاح"""
     angles = [
         "التركيز على التوفير الذكي قبل إتمام الدفع",
         "تنبيه سريع للمتسوقين في السعودية والإمارات بتفعيل الكود",
@@ -275,21 +260,46 @@ def generate_marketing_copy(row):
     5. اختم بـ 4 هاشتاغات نشطة في السعودية والإمارات (#كود_خصم #عروض_السعودية #عروض_الامارات).
     """
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
-    res = requests.post(url, json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=30)
-    res.raise_for_status()
-    return res.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+    candidate_models = [
+        "gemini-2.0-flash",
+        "gemini-flash-latest",
+        "gemini-1.5-flash",
+        "gemini-1.5-flash-latest"
+    ]
+
+    for model in candidate_models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
+        try:
+            res = requests.post(url, json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=30)
+            if res.status_code == 200:
+                print(f"Generated copy using model: {model}")
+                return res.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+            print(f"Model {model} returned {res.status_code}, trying next...")
+        except Exception as e:
+            print(f"Model {model} error: {e}")
+
+    # نص تسويقي احتياطي في حال تعذر الاتصال بـ API
+    return (
+        f"🔥 وفر على طلبك الآن من {row['brand_name']}!\n\n"
+        f"• العرض: {row['details']}\n"
+        f"• انسخ كود الخصم: {row['code']}\n"
+        f"• الصق الكود في خانة الكوبون قبل إتمام الدفع داخل التطبيق أو الموقع واستمتع بالخصم فوراً.\n\n"
+        f"#كود_خصم #كوبونات_الهبه #عروض_السعودية #عروض_الامارات"
+    )
 
 
 def publish_all(image_url, caption, code):
-    # 1. تليجرام (نسخ الكود بلمسة واحدة)
-    tg_caption = f"{caption}\n\n✂️ <b>اضغط على الكود للنسخ الفوري:</b>\n<code>{code}</code>"
-    r_tg = requests.post(
-        f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendPhoto",
-        data={"chat_id": TG_CHANNEL_ID, "photo": image_url, "caption": tg_caption, "parse_mode": "HTML"},
-        timeout=30
-    )
-    print("Telegram:", r_tg.status_code, r_tg.text)
+    # 1. تليجرام (يعمل تلقائياً عند إضافة مفاتيح تليجرام)
+    if TG_BOT_TOKEN and TG_CHANNEL_ID:
+        tg_caption = f"{caption}\n\n✂️ <b>اضغط على الكود للنسخ الفوري:</b>\n<code>{code}</code>"
+        r_tg = requests.post(
+            f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendPhoto",
+            data={"chat_id": TG_CHANNEL_ID, "photo": image_url, "caption": tg_caption, "parse_mode": "HTML"},
+            timeout=30
+        )
+        print("Telegram:", r_tg.status_code, r_tg.text)
+    else:
+        print("Telegram skipped (tokens not set yet).")
 
     # 2. فيسبوك (مقيد جغرافياً للسعودية والإمارات فقط)
     fb_msg = f"🏷️ كود الخصم: {code}\n\n{caption}"
