@@ -6,7 +6,7 @@ import time
 import random
 import datetime
 import requests
-from PIL import Image, ImageDraw, ImageFont, features
+from PIL import Image, ImageDraw, ImageFont
 
 # --- إعدادات المفاتيح من GitHub Secrets ---
 SHEET_CSV_URL = os.getenv("SHEET_CSV_URL")
@@ -29,7 +29,6 @@ PAGE_LOGO_FILE = "page_logo.png"
 
 
 def ensure_arabic_fonts():
-    """تحميل خطوط عربية عريضة وثابتة (Static Bold TTF)"""
     if not os.path.exists(FONT_BOLD):
         url_bold = "https://github.com/google/fonts/raw/main/ofl/ibmplexsansarabic/IBMPlexSansArabic-Bold.ttf"
         r = requests.get(url_bold, timeout=30)
@@ -99,7 +98,6 @@ def get_next_eligible_brand(posted_brands):
 
 
 def load_logo_clean(image_source, size=(145, 145), is_url=False):
-    """تحميل الشعار مع الحفاظ على ألوانه الأصلية وجودته"""
     try:
         if is_url:
             if not image_source:
@@ -108,7 +106,7 @@ def load_logo_clean(image_source, size=(145, 145), is_url=False):
             img = Image.open(io.BytesIO(resp.content)).convert("RGBA")
         else:
             if not os.path.exists(image_source):
-                print(f"Warning: {image_source} not found in repo!")
+                print("Warning: logo file not found in repo:", image_source)
                 return None
             img = Image.open(image_source).convert("RGBA")
 
@@ -120,15 +118,12 @@ def load_logo_clean(image_source, size=(145, 145), is_url=False):
 
 
 def draw_decorative_elements(draw, W, H, p_color, style_idx):
-    """رسم عناصر هندسية جمالية في الخلفية"""
     dark_bg = darken_color(p_color, 0.85)
     light_accent = (255, 255, 255, 45)
 
-    # دوائر كبيرة ناعمة في الخلفية لإعطاء عمق بصري
     draw.ellipse([-140, -140, 420, 420], fill=dark_bg + (110,))
     draw.ellipse([W - 420, H - 420, W + 140, H + 140], fill=dark_bg + (110,))
 
-    # نقاط زخرفية شبكية (مثل التصميم المرجعي)
     for row_i in range(6):
         for col_i in range(3):
             dx = 65 + col_i * 18
@@ -145,15 +140,13 @@ def draw_decorative_elements(draw, W, H, p_color, style_idx):
 
 
 def design_coupon_card(row):
-    """محرك التصميم الاحترافي بـ 3 أنماط متناوبة وخطوط عربية عريضة"""
     ensure_arabic_fonts()
     now = get_riyadh_now()
     day_of_year = now.timetuple().tm_yday
     week_num = now.isocalendar()[1]
 
-    template_mode = day_of_year % 3  # 0: بطاقة عصرية بظل | 1: تذكرة خصم | 2: إطار مزدوج
+    template_mode = day_of_year % 3
     p_color = hex_to_rgb(row.get("primary_color", "#FB7701"))
-    # إذا كان اللون فاتحاً جداً مثل الأصفر (نون)، نستخدم لوناً داكناً للنصوص والزر
     luminance = (0.299 * p_color[0] + 0.587 * p_color[1] + 0.114 * p_color[2])
     accent_color = (25, 25, 25) if luminance > 200 else p_color
 
@@ -163,31 +156,26 @@ def design_coupon_card(row):
 
     draw_decorative_elements(draw, W, H, p_color, week_num % 3)
 
-    # الخطوط العريضة
     f_brand = ImageFont.truetype(FONT_BOLD, 62)
     f_discount = ImageFont.truetype(FONT_EXTRA, 118)
     f_tag = ImageFont.truetype(FONT_BOLD, 34)
     f_code = ImageFont.truetype(FONT_EXTRA, 86)
-    f_badge_small = ImageFont.truetype(FONT_BOLD, 30)
 
-    # --- رسم البطاقة البيضاء المركزية مع ظل ناعم ---
+    # البطاقة البيضاء المركزية مع ظل ناعم
     card_box = [115, 225, W - 115, H - 115]
     shadow_box = [125, 240, W - 105, H - 100]
     draw.rounded_rectangle(shadow_box, radius=55, fill=(0, 0, 0, 45))
     draw.rounded_rectangle(card_box, radius=55, fill=(255, 255, 255, 255))
 
     if template_mode == 1:
-        # نمط التذكرة: خط قص متقطع + تجويف جانبي
         for x in range(160, W - 160, 34):
             draw.line([(x, 690), (x + 18, 690)], fill=(200, 205, 215), width=5)
         draw.ellipse([80, 655, 150, 725], fill=p_color + (255,))
         draw.ellipse([W - 150, 655, W - 80, 725], fill=p_color + (255,))
     elif template_mode == 2:
-        # نمط الإطار الداخلي الأنيق
         draw.rounded_rectangle([140, 250, W - 140, H - 140], radius=42, outline=lighten_color(accent_color, 0.7), width=4)
 
-    # --- الشعارات العلوية (فوق زاوية البطاقة بشكل بارز) ---
-    # 1. شعار حسابك (كوبونات الهبه) في اليمين داخل شارة أنيقة
+    # 1. شعار الصفحة في اليمين
     page_logo = load_logo_clean(PAGE_LOGO_FILE, size=(135, 135), is_url=False)
     if page_logo:
         badge_r = [W - 295, 65, W - 95, 255]
@@ -196,7 +184,7 @@ def design_coupon_card(row):
         ly = badge_r[1] + (190 - page_logo.height) // 2
         img.paste(page_logo, (lx, ly), page_logo)
 
-    # 2. شعار البراند في اليسار (أو شارة "كود حصري" إذا لم يُضف شعار البراند)
+    # 2. شعار البراند في اليسار
     brand_logo = load_logo_clean(row.get("brand_logo_url", "").strip(), size=(145, 145), is_url=True)
     badge_l = [115, 120, 315, 315]
     draw.rounded_rectangle(badge_l, radius=42, fill=(255, 255, 255, 255))
@@ -207,19 +195,14 @@ def design_coupon_card(row):
         by = 135 + (165 - brand_logo.height) // 2
         img.paste(brand_logo, (bx, by), brand_logo)
     else:
-        # كتابة الحرف الأول أو كلمة "خصم" داخل المربع الملون حتى لا يبدو فارغاً
         short_en = row["brand_name"].split("|")[0].strip().split()[0][:6].upper()
         f_mono = ImageFont.truetype(FONT_EXTRA, 38)
         draw.text((215, 217), short_en, fill=(255, 255, 255), font=f_mono, anchor="mm")
 
-    # --- النصوص الأساسية (تُكتب مباشرة دون عكس لأن Pillow يدعم العربية) ---
-    # اسم البراند
+    # النصوص الأساسية
     draw.text((W / 2, 395), row["brand_name"].strip(), fill=(25, 30, 40), font=f_brand, anchor="mm")
-
-    # نسبة الخصم الكبيرة
     draw.text((W / 2, 535), row["badge_text"].strip(), fill=accent_color, font=f_discount, anchor="mm")
 
-    # الشارة التسويقية المتغيرة
     dynamic_tags = [
         "كود فعّال ومجرّب 100%",
         "حصري للسعودية والإمارات",
@@ -229,7 +212,7 @@ def design_coupon_card(row):
     promo_tag = dynamic_tags[(day_of_year + len(row["code"])) % len(dynamic_tags)]
     draw.text((W / 2, 645), promo_tag, fill=(100, 110, 125), font=f_tag, anchor="mm")
 
-    # --- زر كود الخصم الدائري العريض (Pill Button) ---
+    # زر كود الخصم
     pill_box = [205, 735, W - 205, 895]
     draw.rounded_rectangle(pill_box, radius=80, fill=accent_color)
     draw.text((W / 2, 815), row["code"].strip().upper(), fill=(255, 255, 255), font=f_code, anchor="mm")
@@ -260,7 +243,32 @@ def generate_marketing_copy(row):
     ]
     chosen_angle = random.choice(angles)
 
-    prompt = f"""
-    اكتب منشوراً تسويقياً قصيراً وجذاباً باللهجة السعودية والإماراتية لكوبون خصم:
-    - المتجر: {row['brand_name']}
-    - الكود: {row
+    prompt = (
+        "اكتب منشوراً تسويقياً قصيراً وجذاباً باللهجة السعودية والإماراتية لكوبون خصم:\n"
+        f"- المتجر: {row['brand_name']}\n"
+        f"- الكود: {row['code']}\n"
+        f"- تفاصيل الخصم: {row['details']}\n"
+        f"- الزاوية التسويقية المطلوبة اليوم: {chosen_angle}\n\n"
+        "شروط صارمة:\n"
+        "1. اذكر الأسعار والعملات بالريال السعودي والدرهم الإماراتي فقط (تجاهل أي عملات أخرى مثل الدينار أو الجنيه).\n"
+        "2. لا تضع أي روابط نهائياً.\n"
+        "3. اطلب من المتابع نسخ الكود ولصقه في خانة الكوبون داخل التطبيق أو الموقع.\n"
+        "4. اجعل النص مرتباً بنقاط واضحة ومباشرة دون مقدمات.\n"
+        "5. اختم بـ 4 هاشتاغات نشطة في السعودية والإمارات (#كود_خصم #عروض_السعودية #عروض_الامارات)."
+    )
+
+    candidate_models = [
+        "gemini-2.0-flash",
+        "gemini-flash-latest",
+        "gemini-1.5-flash",
+        "gemini-1.5-flash-latest"
+    ]
+
+    for model in candidate_models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
+        try:
+            res = requests.post(url, json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=30)
+            if res.status_code == 200:
+                print(f"Generated copy using model: {model}")
+                return res.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+            print(f"Model {
