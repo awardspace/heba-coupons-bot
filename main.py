@@ -3,10 +3,11 @@ import io
 import csv
 import json
 import time
+import base64
 import random
 import datetime
 import requests
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 SHEET_CSV_URL = os.getenv("SHEET_CSV_URL")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
@@ -20,6 +21,7 @@ FB_ACCESS_TOKEN = os.getenv("FB_ACCESS_TOKEN")
 
 IG_USER_ID = os.getenv("IG_USER_ID")
 IG_ACCESS_TOKEN = os.getenv("IG_ACCESS_TOKEN")
+IG_HANDLE = os.getenv("IG_HANDLE", "@hebacoupons")
 
 LOG_FILE = "posted_log.json"
 FONT_BOLD = "Arabic-Bold.ttf"
@@ -46,20 +48,12 @@ def ensure_arabic_fonts():
             f.write(r.content)
 
 
-def hex_to_rgb(hex_color, default=(251, 119, 1)):
+def hex_to_rgb(hex_color, default=(225, 48, 42)):
     try:
         hc = hex_color.strip().lstrip("#")
         return tuple(int(hc[i:i+2], 16) for i in (0, 2, 4))
     except Exception:
         return default
-
-
-def darken_color(rgb, factor=0.78):
-    return tuple(max(0, int(c * factor)) for c in rgb)
-
-
-def lighten_color(rgb, factor=0.88):
-    return tuple(min(255, int(c + (255 - c) * factor)) for c in rgb)
 
 
 def get_riyadh_now():
@@ -103,126 +97,229 @@ def get_next_eligible_brand(posted_brands):
     return None
 
 
-def load_logo_clean(image_source, size=(145, 145), is_url=False):
-    try:
-        if is_url:
-            if not image_source:
-                return None
-            resp = requests.get(image_source, timeout=15)
-            img = Image.open(io.BytesIO(resp.content)).convert("RGBA")
-        else:
-            if not os.path.exists(image_source):
-                print("Logo file missing:", image_source)
-                return None
-            img = Image.open(image_source).convert("RGBA")
+def detect_niche_scene(row):
+    text = (row.get("brand_name", "") + " " + row.get("details", "")).lower()
+    if any(w in text for w in ["namshi", "نمشي", "h&m", "اتش", "defacto", "ديفاكتو", "shein", "شي ان", "أزياء", "ملابس"]):
+        return (
+            "luxury fashion flatlay photography on warm cream stone surface, "
+            "stylish beige sunglasses, leather handbag, knitted sweater and white sneakers "
+            "arranged neatly on the right side, clean empty cream space on the left for text, "
+            "soft studio lighting, no text, no letters, no watermark"
+        )
+    if any(w in text for w in ["damas", "داماس", "مجوهرات", "ذهب", "ألماس"]):
+        return (
+            "luxury fine jewelry photography, open black velvet gift box with sparkling "
+            "diamond bracelet and earrings, golden silk ribbon, warm dramatic spotlight "
+            "on dark espresso background, clean dark empty space on the right for text, "
+            "no text, no letters, no watermark"
+        )
+    if any(w in text for w in ["raya", "رايا", "2b", "توبى", "الكترونيات", "إلكترونيات", "جوال"]):
+        return (
+            "modern tech gadgets studio photography on clean bright white and blue gradient surface, "
+            "sleek smartphone, smartwatch, wireless earbuds and modern air fryer arranged around edges, "
+            "clean empty center space for a coupon banner, commercial ad lighting, no text, no letters"
+        )
+    if any(w in text for w in ["mamas", "مامز", "firstcry", "فيرست", "أطفال", "مواليد"]):
+        return (
+            "pastel boutique baby products flatlay on soft warm cream background, "
+            "cute knitted baby booties, wooden rattle toy, soft cotton blanket arranged neatly "
+            "on the right side, clean empty cream space on the left for text, soft daylight, no text"
+        )
+    if any(w in text for w in ["bath", "باث", "عطور", "عناية", "جمال", "مكياج"]):
+        return (
+            "luxury skincare and perfume bottles on marble tray with soft botanical shadows "
+            "and silk fabric on warm beige background, clean empty space on the left for text, "
+            "editorial studio photography, no text, no letters"
+        )
+    return (
+        "modern e-commerce shopping flatlay on clean warm cream studio background, "
+        "stylish gift boxes, shopping bags, sunglasses and lifestyle accessories arranged "
+        "neatly along the right and bottom edges, clean empty space on the left, no text"
+    )
 
-        img.thumbnail(size, Image.Resampling.LANCZOS)
-        return img
-    except Exception as e:
-        print("Logo warning:", str(e))
-        return None
+
+def generate_ai_background(row, W=1080, H=1080):
+    """توليد خلفية منتجات واقعية عبر Gemini Image API"""
+    custom_bg = row.get("bg_image_url", "").strip()
+    if custom_bg:
+        try:
+            r = requests.get(custom_bg, timeout=20)
+            if r.status_code == 200:
+                img = Image.open(io.BytesIO(r.content)).convert("RGBA")
+                return img.resize((W, H), Image.Resampling.LANCZOS), True
+        except Exception as e:
+            print("Custom bg error:", str(e))
+
+    scene_prompt = detect_niche_scene(row)
+    img_models = [
+        "gemini-2.5-flash-image",
+        "gemini-2.0-flash-exp-image-generation"
+    ]
+
+    for m in img_models:
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            + m + ":generateContent?key=" + str(GEMINI_API_KEY)
+        )
+        payload = {
+            "contents": [{"parts": [{"text": scene_prompt}]}],
+            "generationConfig": {"responseModalities": ["IMAGE"]}
+        }
+        try:
+            res = requests.post(url, json=payload, timeout=45)
+            if res.status_code == 200:
+                data = res.json()
+                parts = data["candidates"][0]["content"]["parts"]
+                for p in parts:
+                    if "inlineData" in p:
+                        raw = base64.b64decode(p["inlineData"]["data"])
+                        img = Image.open(io.BytesIO(raw)).convert("RGBA")
+                        print("AI background generated with:", m)
+                        return img.resize((W, H), Image.Resampling.LANCZOS), True
+            else:
+                print("Image model status:", m, res.status_code)
+        except Exception as e:
+            print("Image model error:", m, str(e))
+
+    # خلفية استوديو احتياطية متدرجة ناعمة في حال عدم توفر توليد الصور
+    bg = Image.new("RGBA", (W, H), (247, 243, 237, 255))
+    d = ImageDraw.Draw(bg, "RGBA")
+    p_col = hex_to_rgb(row.get("primary_color", "#E1302A"))
+    d.ellipse([W - 450, -150, W + 200, 500], fill=p_col + (35,))
+    d.ellipse([-200, H - 450, 450, H + 200], fill=p_col + (25,))
+    return bg, False
 
 
-def draw_decorative_elements(draw, W, H, p_color, style_idx):
-    dark_bg = darken_color(p_color, 0.85)
-    light_accent = (255, 255, 255, 45)
+def draw_diecut_ticket(base_img, box, bg_fill, border_col, notch_col):
+    """رسم تذكرة كوبون مقصوصة بأسنان جانبية وخط متقطع"""
+    x1, y1, x2, y2 = box
+    w, h = x2 - x1, y2 - y1
 
-    draw.ellipse([-140, -140, 420, 420], fill=dark_bg + (110,))
-    draw.ellipse([W - 420, H - 420, W + 140, H + 140], fill=dark_bg + (110,))
+    # ظل التذكرة
+    shadow = Image.new("RGBA", base_img.size, (0, 0, 0, 0))
+    sd = ImageDraw.Draw(shadow, "RGBA")
+    sd.rounded_rectangle([x1 + 8, y1 + 14, x2 + 8, y2 + 14], radius=26, fill=(0, 0, 0, 65))
+    shadow = shadow.filter(ImageFilter.GaussianBlur(10))
+    base_img.alpha_composite(shadow)
 
-    for row_i in range(6):
-        for col_i in range(3):
-            dx = 65 + col_i * 18
-            dy = 340 + row_i * 18
-            draw.ellipse([dx, dy, dx + 6, dy + 6], fill=(255, 255, 255, 110))
-            dx2 = W - 110 + col_i * 18
-            dy2 = 720 + row_i * 18
-            draw.ellipse([dx2, dy2, dx2 + 6, dy2 + 6], fill=(255, 255, 255, 110))
+    draw = ImageDraw.Draw(base_img, "RGBA")
+    draw.rounded_rectangle(box, radius=24, fill=bg_fill, outline=border_col, width=5)
 
-    if style_idx == 1:
-        draw.ellipse([W - 260, 60, W - 40, 280], outline=light_accent, width=10)
-    elif style_idx == 2:
-        box = [55, 55, W - 55, H - 55]
-        draw.rounded_rectangle(box, radius=60, outline=light_accent, width=6)
+    # إطار داخلي متقطع
+    inset = 16
+    ix1, iy1, ix2, iy2 = x1 + inset, y1 + inset, x2 - inset, y2 - inset
+    for x in range(ix1 + 15, ix2 - 15, 22):
+        draw.line([(x, iy1), (x + 11, iy1)], fill=border_col, width=3)
+        draw.line([(x, iy2), (x + 11, iy2)], fill=border_col, width=3)
+
+    # خط القص العمودي
+    split_x = x1 + 52
+    for y in range(y1 + 22, y2 - 22, 20):
+        draw.line([(split_x, y), (split_x, y + 10)], fill=border_col, width=3)
+
+    # أنصاف الدوائر المقصوصة على الجانبين
+    r_big = 22
+    cy = (y1 + y2) // 2
+    draw.ellipse([x1 - r_big, cy - r_big, x1 + r_big, cy + r_big], fill=notch_col)
+    draw.ellipse([x2 - r_big, cy - r_big, x2 + r_big, cy + r_big], fill=notch_col)
 
 
 def design_coupon_card(row):
     ensure_arabic_fonts()
-    now = get_riyadh_now()
-    day_of_year = now.timetuple().tm_yday
-    week_num = now.isocalendar()[1]
-
-    template_mode = day_of_year % 3
-    p_color = hex_to_rgb(row.get("primary_color", "#FB7701"))
-    lum = 0.299 * p_color[0] + 0.587 * p_color[1] + 0.114 * p_color[2]
-    accent = (25, 25, 25) if lum > 200 else p_color
-
     W, H = 1080, 1080
-    img = Image.new("RGBA", (W, H), p_color + (255,))
+
+    p_color = hex_to_rgb(row.get("primary_color", "#D93829"))
+    lum = 0.299 * p_color[0] + 0.587 * p_color[1] + 0.114 * p_color[2]
+    accent = (220, 45, 38) if lum > 205 else p_color
+
+    img, has_ai_bg = generate_ai_background(row, W, H)
+
+    # طبقة حماية خفيفة لوضوح النصوص فوق الصورة
+    is_dark_brand = any(w in row.get("brand_name", "").lower() for w in ["damas", "داماس"])
+    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    od = ImageDraw.Draw(overlay, "RGBA")
+    if is_dark_brand:
+        od.rectangle([0, 0, W, H], fill=(15, 10, 6, 95))
+        title_col = (235, 192, 105)
+        sub_col = (255, 255, 255)
+        ticket_bg = (22, 18, 14, 240)
+        code_col = (235, 192, 105)
+        border_col = (212, 168, 83, 255)
+    else:
+        od.rectangle([0, 0, W, H], fill=(252, 249, 244, 115))
+        title_col = (20, 22, 28)
+        sub_col = (35, 40, 48)
+        ticket_bg = (255, 255, 255, 248)
+        code_col = accent
+        border_col = accent + (255,)
+
+    img.alpha_composite(overlay)
     draw = ImageDraw.Draw(img, "RGBA")
 
-    draw_decorative_elements(draw, W, H, p_color, week_num % 3)
+    # الخطوط
+    f_hook = ImageFont.truetype(FONT_EXTRA, 74)
+    f_brand = ImageFont.truetype(FONT_BOLD, 44)
+    f_cta = ImageFont.truetype(FONT_BOLD, 34)
+    f_code = ImageFont.truetype(FONT_EXTRA, 96)
+    f_badge = ImageFont.truetype(FONT_BOLD, 32)
+    f_ig = ImageFont.truetype(FONT_BOLD, 28)
 
-    f_brand = ImageFont.truetype(FONT_BOLD, 62)
-    f_discount = ImageFont.truetype(FONT_EXTRA, 118)
-    f_tag = ImageFont.truetype(FONT_BOLD, 34)
-    f_code = ImageFont.truetype(FONT_EXTRA, 86)
+    # 1. شعار الصفحة الدائري في الزاوية العلوية اليمنى (بدون أي مربع أبيض)
+    if os.path.exists(PAGE_LOGO_FILE):
+        logo = Image.open(PAGE_LOGO_FILE).convert("RGBA")
+        logo.thumbnail((175, 175), Image.Resampling.LANCZOS)
+        img.paste(logo, (W - logo.width - 42, 38), logo)
 
-    card_box = [115, 225, W - 115, H - 115]
-    shadow_box = [125, 240, W - 105, H - 100]
-    draw.rounded_rectangle(shadow_box, radius=55, fill=(0, 0, 0, 45))
-    draw.rounded_rectangle(card_box, radius=55, fill=(255, 255, 255, 255))
-
-    if template_mode == 1:
-        for x in range(160, W - 160, 34):
-            draw.line([(x, 690), (x + 18, 690)], fill=(200, 205, 215), width=5)
-        draw.ellipse([80, 655, 150, 725], fill=p_color + (255,))
-        draw.ellipse([W - 150, 655, W - 80, 725], fill=p_color + (255,))
-    elif template_mode == 2:
-        inner = [140, 250, W - 140, H - 140]
-        c_light = lighten_color(accent, 0.7)
-        draw.rounded_rectangle(inner, radius=42, outline=c_light, width=4)
-
-    page_logo = load_logo_clean(PAGE_LOGO_FILE, size=(135, 135), is_url=False)
-    if page_logo:
-        badge_r = [W - 295, 65, W - 95, 255]
-        draw.rounded_rectangle(
-            badge_r, radius=38, fill=(255, 255, 255, 255), outline=accent, width=5
-        )
-        lx = badge_r[0] + (200 - page_logo.width) // 2
-        ly = badge_r[1] + (190 - page_logo.height) // 2
-        img.paste(page_logo, (lx, ly), page_logo)
-
-    logo_url = row.get("brand_logo_url", "").strip()
-    brand_logo = load_logo_clean(logo_url, size=(145, 145), is_url=True)
-    badge_l = [115, 120, 315, 315]
-    draw.rounded_rectangle(badge_l, radius=42, fill=(255, 255, 255, 255))
-    draw.rounded_rectangle([130, 135, 300, 300], radius=34, fill=accent)
-
-    if brand_logo:
-        bx = 130 + (170 - brand_logo.width) // 2
-        by = 135 + (165 - brand_logo.height) // 2
-        img.paste(brand_logo, (bx, by), brand_logo)
-    else:
-        short_en = row["brand_name"].split("|")[0].strip().split()[0][:6].upper()
-        f_mono = ImageFont.truetype(FONT_EXTRA, 38)
-        draw.text((215, 217), short_en, fill=(255, 255, 255), font=f_mono, anchor="mm")
-
-    draw.text((W / 2, 395), row["brand_name"].strip(), fill=(25, 30, 40), font=f_brand, anchor="mm")
-    draw.text((W / 2, 535), row["badge_text"].strip(), fill=accent, font=f_discount, anchor="mm")
-
-    tags = [
-        "كود فعّال ومجرّب 100%",
-        "حصري للسعودية والإمارات",
-        "انسخ الكود ووفّر على طلبك",
-        "الأكثر استخداماً اليوم"
+    # 2. العنوان التسويقي الجذاب
+    hooks = [
+        "وفّر أكثر على طلبك!",
+        "تسوق بذكاء وخصم!",
+        "كودك الجاهز للتوفير!",
+        "اطلبها بأقل سعر!"
     ]
-    promo_tag = tags[(day_of_year + len(row["code"])) % len(tags)]
-    draw.text((W / 2, 645), promo_tag, fill=(100, 110, 125), font=f_tag, anchor="mm")
+    day_num = get_riyadh_now().timetuple().tm_yday
+    hook_text = hooks[(day_num + len(row["code"])) % len(hooks)]
 
-    pill_box = [205, 735, W - 205, 895]
-    draw.rounded_rectangle(pill_box, radius=80, fill=accent)
-    draw.text((W / 2, 815), row["code"].strip().upper(), fill=(255, 255, 255), font=f_code, anchor="mm")
+    # رسم العنوان مع شريط ملون خلف السطر الثاني
+    draw.text((85, 130), hook_text, fill=title_col, font=f_hook, anchor="lm")
+
+    # شريط اسم المتجر ونسبة الخصم
+    brand_label = row["brand_name"].split("|")[-1].strip()
+    discount_label = row["badge_text"].strip()
+    sub_line = brand_label + "  •  " + discount_label
+
+    bbox = draw.textbbox((85, 235), sub_line, font=f_brand, anchor="lm")
+    draw.rounded_rectangle(
+        [bbox[0] - 18, bbox[1] - 12, bbox[2] + 22, bbox[3] + 14],
+        radius=16,
+        fill=accent + (245,)
+    )
+    draw.text((85, 235), sub_line, fill=(255, 255, 255), font=f_brand, anchor="lm")
+
+    # 3. عبارة التوجيه فوق التذكرة
+    draw.text((340, 355), "انسخ واستخدم كود الخصم", fill=sub_col, font=f_cta, anchor="mm")
+
+    # 4. تذكرة الكوبون المقصوصة (Die-cut Ticket)
+    ticket_box = [75, 395, 615, 595]
+    notch_sample = img.getpixel((75, 495))
+    draw_diecut_ticket(img, ticket_box, ticket_bg, border_col, notch_sample)
+    draw = ImageDraw.Draw(img, "RGBA")
+
+    draw.text((360, 495), row["code"].strip().upper(), fill=code_col, font=f_code, anchor="mm")
+
+    # 5. زر "استخدمه عند الدفع" أسفل التذكرة
+    btn_box = [135, 625, 545, 695]
+    draw.rounded_rectangle(btn_box, radius=18, fill=accent + (255,))
+    draw.text((340, 660), "استخدمه عند الدفع", fill=(255, 255, 255), font=f_badge, anchor="mm")
+
+    # 6. شريط حساب إنستغرام في الأسفل
+    ig_box = [42, H - 92, 370, H - 36]
+    draw.rounded_rectangle(ig_box, radius=28, fill=(20, 22, 28, 220))
+    # أيقونة كاميرا إنستغرام مبسطة
+    ix, iy = 72, H - 64
+    draw.rounded_rectangle([ix - 13, iy - 13, ix + 13, iy + 13], radius=6, outline=(255, 255, 255), width=3)
+    draw.ellipse([ix - 5, iy - 5, ix + 5, iy + 5], outline=(255, 255, 255), width=2)
+    draw.text((100, H - 64), IG_HANDLE, fill=(255, 255, 255), font=f_ig, anchor="lm")
 
     output_path = "final_coupon.png"
     img.convert("RGB").save(output_path, quality=95)
@@ -251,7 +348,7 @@ def generate_marketing_copy(row):
     angle = random.choice(angles)
 
     lines = [
-        "اكتب منشوراً تسويقياً قصيراً باللهجة السعودية والإماراتية لكوبون خصم:",
+        "اكتب منشوراً تسويقياً قصيراً وجذاباً باللهجة السعودية والإماراتية لكوبون خصم:",
         "- المتجر: " + row["brand_name"],
         "- الكود: " + row["code"],
         "- التفاصيل: " + row["details"],
@@ -267,8 +364,7 @@ def generate_marketing_copy(row):
     models = [
         "gemini-2.0-flash",
         "gemini-flash-latest",
-        "gemini-1.5-flash",
-        "gemini-1.5-flash-latest"
+        "gemini-1.5-flash"
     ]
 
     base = "https://generativelanguage.googleapis.com/v1beta/models/"
@@ -281,7 +377,6 @@ def generate_marketing_copy(row):
                 print("Copy generated with:", m)
                 data = res.json()
                 return data["candidates"][0]["content"]["parts"][0]["text"].strip()
-            print("Model failed:", m, res.status_code)
         except Exception as e:
             print("Model error:", m, str(e))
 
@@ -307,8 +402,6 @@ def publish_all(image_url, caption, code):
             timeout=30
         )
         print("Telegram:", r_tg.status_code, r_tg.text)
-    else:
-        print("Telegram skipped.")
 
     fb_msg = "🏷️ كود الخصم: " + code + "\n\n" + caption
     targeting = json.dumps({"geo_locations": {"countries": ["SA", "AE"]}})
