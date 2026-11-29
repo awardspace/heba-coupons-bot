@@ -6,6 +6,7 @@ import time
 import random
 import datetime
 import requests
+from PIL import Image
 
 SHEET_CSV_URL = os.getenv("SHEET_CSV_URL")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
@@ -22,6 +23,7 @@ IG_ACCESS_TOKEN = os.getenv("IG_ACCESS_TOKEN")
 
 LOG_FILE = "posted_log.json"
 IMAGES_DIR = "images"
+PAGE_LOGO_FILE = "page_logo.png"
 
 
 def get_riyadh_now():
@@ -44,8 +46,56 @@ def save_log(log_data):
         json.dump(log_data, f, ensure_ascii=False, indent=2)
 
 
+def has_brand_logo(img):
+    """فحص وجود شعار كوبونات الهبه الدائري (الأزرق المخضر + الأصفر) في الصورة"""
+    small = img.convert("RGB").resize((270, 270))
+    px = small.load()
+    step = 15
+    win = 55
+    for y in range(0, 270 - win, step):
+        for x in range(0, 270 - win, step):
+            teal_count = 0
+            yellow_count = 0
+            for dy in range(0, win, 2):
+                for dx in range(0, win, 2):
+                    r, g, b = px[x + dx, y + dy]
+                    if 40 <= r <= 105 and g > r + 22 and b > r + 22:
+                        teal_count += 1
+                    elif r > 195 and g > 165 and b < 95:
+                        yellow_count += 1
+            if teal_count >= 55 and yellow_count >= 18:
+                return True
+    return False
+
+
+def ensure_logo_on_image(image_path):
+    """إضافة شعار الصفحة تلقائياً في الزاوية العلوية اليمنى إذا لم يكن موجوداً"""
+    if not os.path.exists(PAGE_LOGO_FILE):
+        print("Warning: page_logo.png not found, sending image as-is.")
+        return image_path
+
+    base = Image.open(image_path).convert("RGBA")
+    if has_brand_logo(base):
+        print("Logo already present on design:", image_path)
+        return image_path
+
+    print("Logo missing, stamping page_logo.png onto:", image_path)
+    logo = Image.open(PAGE_LOGO_FILE).convert("RGBA")
+    target_w = int(base.width * 0.19)
+    logo.thumbnail((target_w, target_w), Image.Resampling.LANCZOS)
+
+    margin_x = int(base.width * 0.035)
+    margin_y = int(base.height * 0.035)
+    pos_x = base.width - logo.width - margin_x
+    pos_y = margin_y
+
+    base.paste(logo, (pos_x, pos_y), logo)
+    stamped_path = "ready_to_post.png"
+    base.convert("RGB").save(stamped_path, quality=95)
+    return stamped_path
+
+
 def find_brand_images(code):
-    """البحث عن جميع تصاميم Manus المطابقة لكود الخصم داخل مجلد images"""
     if not os.path.exists(IMAGES_DIR):
         return []
     code_clean = code.strip().upper()
@@ -212,7 +262,8 @@ if __name__ == "__main__":
         print("All eligible Gulf brands with designs are posted for today!")
     else:
         print("Publishing:", brand_row["brand_name"], "| Image:", selected_image)
-        hosted_url = upload_to_imgbb(selected_image)
+        final_image = ensure_logo_on_image(selected_image)
+        hosted_url = upload_to_imgbb(final_image)
         post_text = generate_marketing_copy(brand_row)
         publish_all(hosted_url, post_text, brand_row["code"])
 
