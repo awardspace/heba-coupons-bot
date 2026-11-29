@@ -23,7 +23,7 @@ IG_ACCESS_TOKEN = os.getenv("IG_ACCESS_TOKEN")
 
 LOG_FILE = "posted_log.json"
 IMAGES_DIR = "images"
-PAGE_LOGO_FILE = "page_logo.png"
+PAGE_LOGO_FILE = "الشعار.jpg"
 
 
 def get_riyadh_now():
@@ -47,7 +47,6 @@ def save_log(log_data):
 
 
 def has_brand_logo(img):
-    """فحص وجود شعار كوبونات الهبه الدائري (الأزرق المخضر + الأصفر) في الصورة"""
     small = img.convert("RGB").resize((270, 270))
     px = small.load()
     step = 15
@@ -69,9 +68,8 @@ def has_brand_logo(img):
 
 
 def ensure_logo_on_image(image_path):
-    """إضافة شعار الصفحة تلقائياً في الزاوية العلوية اليمنى إذا لم يكن موجوداً"""
     if not os.path.exists(PAGE_LOGO_FILE):
-        print("Warning: page_logo.png not found, sending image as-is.")
+        print("Warning: logo file not found, sending image as-is.")
         return image_path
 
     base = Image.open(image_path).convert("RGBA")
@@ -79,17 +77,24 @@ def ensure_logo_on_image(image_path):
         print("Logo already present on design:", image_path)
         return image_path
 
-    print("Logo missing, stamping page_logo.png onto:", image_path)
+    print("Logo missing, stamping logo onto:", image_path)
     logo = Image.open(PAGE_LOGO_FILE).convert("RGBA")
+
+    clean_data = []
+    for r, g, b, a in logo.getdata():
+        if r > 235 and g > 235 and b > 235:
+            clean_data.append((255, 255, 255, 0))
+        else:
+            clean_data.append((r, g, b, a))
+    logo.putdata(clean_data)
+
     target_w = int(base.width * 0.19)
     logo.thumbnail((target_w, target_w), Image.Resampling.LANCZOS)
 
-    margin_x = int(base.width * 0.035)
-    margin_y = int(base.height * 0.035)
-    pos_x = base.width - logo.width - margin_x
-    pos_y = margin_y
+    margin = int(base.width * 0.035)
+    pos_x = base.width - logo.width - margin
+    base.paste(logo, (pos_x, margin), logo)
 
-    base.paste(logo, (pos_x, pos_y), logo)
     stamped_path = "ready_to_post.png"
     base.convert("RGB").save(stamped_path, quality=95)
     return stamped_path
