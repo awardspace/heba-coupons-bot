@@ -104,10 +104,10 @@ def find_brand_images(code):
     if not os.path.exists(IMAGES_DIR):
         return []
     code_clean = code.strip().upper()
-    valid_ext = (".png", ".jpg", ".jpeg", ".webp")
+    valid_ext = (".PNG", ".JPG", ".JPEG", ".WEBP")
     matched = []
     for fname in sorted(os.listdir(IMAGES_DIR)):
-        upper_name = fname.upper()
+        upper_name = fname.strip().upper()
         if upper_name.endswith(valid_ext) and (
             upper_name.startswith(code_clean + "_")
             or upper_name.startswith(code_clean + ".")
