@@ -32,13 +32,12 @@ def get_riyadh_now():
 
 
 def load_log():
-    today_str = get_riyadh_now().strftime("%Y-%m-%d")
     if os.path.exists(LOG_FILE):
         with open(LOG_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-        if data.get("date") == today_str:
+        if isinstance(data.get("posted_brands"), list):
             return data
-    return {"date": today_str, "posted_brands": []}
+    return {"posted_brands": []}
 
 
 def save_log(log_data):
@@ -106,15 +105,16 @@ def find_brand_images(code):
     code_clean = code.strip().upper()
     valid_ext = (".PNG", ".JPG", ".JPEG", ".WEBP")
     matched = []
-    for fname in sorted(os.listdir(IMAGES_DIR)):
-        upper_name = fname.strip().upper()
-        if upper_name.endswith(valid_ext) and (
-            upper_name.startswith(code_clean + "_")
-            or upper_name.startswith(code_clean + ".")
-            or upper_name.startswith(code_clean + "-")
-        ):
-            matched.append(os.path.join(IMAGES_DIR, fname))
-    return matched
+    for root, _, files in os.walk(IMAGES_DIR):
+        for fname in sorted(files):
+            upper_name = fname.strip().upper()
+            if upper_name.endswith(valid_ext) and (
+                upper_name.startswith(code_clean + "_")
+                or upper_name.startswith(code_clean + ".")
+                or upper_name.startswith(code_clean + "-")
+            ):
+                matched.append(os.path.join(root, fname))
+    return sorted(matched)
 
 
 def get_next_eligible_brand(posted_brands):
@@ -263,8 +263,13 @@ if __name__ == "__main__":
     log_data = load_log()
     brand_row, selected_image = get_next_eligible_brand(log_data["posted_brands"])
 
+    if not brand_row and log_data["posted_brands"]:
+        print("Full cycle completed! Starting a new rotation...")
+        log_data["posted_brands"] = []
+        brand_row, selected_image = get_next_eligible_brand([])
+
     if not brand_row:
-        print("All eligible Gulf brands with designs are posted for today!")
+        print("No eligible Gulf brands with designs found.")
     else:
         print("Publishing:", brand_row["brand_name"], "| Image:", selected_image)
         final_image = ensure_logo_on_image(selected_image)
