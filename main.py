@@ -66,37 +66,39 @@ def has_brand_logo(img):
     return False
 
 
-def ensure_logo_on_image(image_path):
-    if not os.path.exists(PAGE_LOGO_FILE):
-        print("Warning: logo file not found, sending image as-is.")
-        return image_path
-
+def prepare_clean_image(image_path):
     base = Image.open(image_path).convert("RGBA")
+
     if has_brand_logo(base):
         print("Logo already present on design:", image_path)
-        return image_path
+    else:
+        print("Logo missing, stamping logo onto:", image_path)
+        if os.path.exists(PAGE_LOGO_FILE):
+            logo = Image.open(PAGE_LOGO_FILE).convert("RGBA")
+            clean_data = []
+            for r, g, b, a in logo.getdata():
+                if r > 235 and g > 235 and b > 235:
+                    clean_data.append((255, 255, 255, 0))
+                else:
+                    clean_data.append((r, g, b, a))
+            logo.putdata(clean_data)
 
-    print("Logo missing, stamping logo onto:", image_path)
-    logo = Image.open(PAGE_LOGO_FILE).convert("RGBA")
+            target_w = int(base.width * 0.19)
+            logo.thumbnail((target_w, target_w), Image.Resampling.LANCZOS)
 
-    clean_data = []
-    for r, g, b, a in logo.getdata():
-        if r > 235 and g > 235 and b > 235:
-            clean_data.append((255, 255, 255, 0))
+            margin = int(base.width * 0.035)
+            pos_x = base.width - logo.width - margin
+            base.paste(logo, (pos_x, margin), logo)
         else:
-            clean_data.append((r, g, b, a))
-    logo.putdata(clean_data)
+            print("Warning: logo file not found, continuing without logo.")
 
-    target_w = int(base.width * 0.19)
-    logo.thumbnail((target_w, target_w), Image.Resampling.LANCZOS)
+    rgb_img = base.convert("RGB")
+    clean_img = Image.new("RGB", rgb_img.size)
+    clean_img.putdata(list(rgb_img.getdata()))
 
-    margin = int(base.width * 0.035)
-    pos_x = base.width - logo.width - margin
-    base.paste(logo, (pos_x, margin), logo)
-
-    stamped_path = "ready_to_post.png"
-    base.convert("RGB").save(stamped_path, quality=95)
-    return stamped_path
+    clean_path = "ready_to_post.jpg"
+    clean_img.save(clean_path, format="JPEG", quality=95, optimize=True)
+    return clean_path
 
 
 def find_brand_images(code):
@@ -180,7 +182,7 @@ def generate_marketing_copy(row):
         "1. استخدم الريال السعودي والدرهم الإماراتي فقط عند ذكر أي عملة.",
         "2. لا تضع أي روابط نهائياً.",
         "3. اطلب نسخ الكود ولصقه في خانة الكوبون قبل الدفع.",
-        "4. اختم بـ 4 هاشتاغات نشطة (#كود_خصم #عروض_السعودية #عروض_الامارات)."
+        "4. اختم المنشور بـ 3 هاشتاقات فقط لا غير: الأول ثابت وهو #كوبونات_الهبه ، والهاشتاقان الثاني والثالث يكونان رائجين ومتناسبين مع اسم المتجر ونوع منتجاته والترند في السعودية والإمارات."
     ]
     prompt = "\n".join(lines)
 
@@ -210,7 +212,7 @@ def generate_marketing_copy(row):
         "• كود الخصم: " + row["code"],
         "• انسخ الكود والصقه في خانة الكوبون قبل إتمام الدفع.",
         "",
-        "#كود_خصم #كوبونات_الهبه #عروض_السعودية #عروض_الامارات"
+        "#كوبونات_الهبه #كود_خصم #عروض_السعودية"
     ]
     return "\n".join(fallback)
 
@@ -272,7 +274,7 @@ if __name__ == "__main__":
         print("No eligible Gulf brands with designs found.")
     else:
         print("Publishing:", brand_row["brand_name"], "| Image:", selected_image)
-        final_image = ensure_logo_on_image(selected_image)
+        final_image = prepare_clean_image(selected_image)
         hosted_url = upload_to_imgbb(final_image)
         post_text = generate_marketing_copy(brand_row)
         publish_all(hosted_url, post_text, brand_row["code"])
