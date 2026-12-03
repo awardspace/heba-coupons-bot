@@ -8,18 +8,24 @@ import datetime
 import requests
 from PIL import Image
 
-SHEET_CSV_URL = os.getenv("SHEET_CSV_URL")
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-IMGBB_API_KEY = os.getenv("IMGBB_API_KEY")
 
-TG_BOT_TOKEN = os.getenv("TG_BOT_TOKEN")
-TG_CHANNEL_ID = os.getenv("TG_CHANNEL_ID")
+def get_env_clean(key):
+    val = os.getenv(key)
+    return val.strip() if val else ""
 
-FB_PAGE_ID = os.getenv("FB_PAGE_ID")
-FB_ACCESS_TOKEN = os.getenv("FB_ACCESS_TOKEN")
 
-IG_USER_ID = os.getenv("IG_USER_ID")
-IG_ACCESS_TOKEN = os.getenv("IG_ACCESS_TOKEN")
+SHEET_CSV_URL = get_env_clean("SHEET_CSV_URL")
+GEMINI_API_KEY = get_env_clean("GEMINI_API_KEY")
+IMGBB_API_KEY = get_env_clean("IMGBB_API_KEY")
+
+TG_BOT_TOKEN = get_env_clean("TG_BOT_TOKEN")
+TG_CHANNEL_ID = get_env_clean("TG_CHANNEL_ID")
+
+FB_PAGE_ID = get_env_clean("FB_PAGE_ID")
+FB_ACCESS_TOKEN = get_env_clean("FB_ACCESS_TOKEN")
+
+IG_USER_ID = get_env_clean("IG_USER_ID")
+IG_ACCESS_TOKEN = get_env_clean("IG_ACCESS_TOKEN")
 
 LOG_FILE = "posted_log.json"
 IMAGES_DIR = "images"
@@ -78,13 +84,13 @@ def prepare_clean_image(image_path):
         print("Logo missing, stamping logo onto:", image_path)
         if os.path.exists(PAGE_LOGO_FILE):
             logo = Image.open(PAGE_LOGO_FILE).convert("RGBA")
-            clean_data = []
-            for r, g, b, a in logo.getdata():
-                if r > 235 and g > 235 and b > 235:
-                    clean_data.append((255, 255, 255, 0))
-                else:
-                    clean_data.append((r, g, b, a))
-            logo.putdata(clean_data)
+            w, h = logo.size
+            logo_px = logo.load()
+            for y in range(h):
+                for x in range(w):
+                    r, g, b, a = logo_px[x, y]
+                    if r > 235 and g > 235 and b > 235:
+                        logo_px[x, y] = (255, 255, 255, 0)
 
             target_w = int(base.width * 0.19)
             logo.thumbnail((target_w, target_w), Image.Resampling.LANCZOS)
@@ -96,8 +102,7 @@ def prepare_clean_image(image_path):
             print("Warning: logo file not found, continuing without logo.")
 
     rgb_img = base.convert("RGB")
-    clean_img = Image.new("RGB", rgb_img.size)
-    clean_img.putdata(list(rgb_img.getdata()))
+    clean_img = Image.frombytes("RGB", rgb_img.size, rgb_img.tobytes())
 
     clean_path = "ready_to_post.jpg"
     clean_img.save(clean_path, format="JPEG", quality=95, optimize=True)
@@ -198,7 +203,7 @@ def generate_marketing_copy(row):
 
     base = "https://generativelanguage.googleapis.com/v1beta/models/"
     for m in models:
-        url = base + m + ":generateContent?key=" + str(GEMINI_API_KEY)
+        url = base + m + ":generateContent?key=" + GEMINI_API_KEY
         payload = {"contents": [{"parts": [{"text": prompt}]}]}
         try:
             res = requests.post(url, json=payload, timeout=30)
@@ -247,7 +252,7 @@ def publish_all(image_url, caption, brand_name, code):
 
     fb_msg = "🏷️ كود الخصم: " + code + "\n\n" + caption
     targeting = json.dumps({"geo_locations": {"countries": ["SA", "AE"]}})
-    fb_url = "https://graph.facebook.com/v21.0/" + str(FB_PAGE_ID) + "/photos"
+    fb_url = "https://graph.facebook.com/v21.0/" + FB_PAGE_ID + "/photos"
     r_fb = requests.post(
         fb_url,
         data={"url": image_url, "message": fb_msg, "feed_targeting": targeting, "access_token": FB_ACCESS_TOKEN},
@@ -260,7 +265,7 @@ def publish_all(image_url, caption, brand_name, code):
         fb_post_id = fb_data.get("post_id") or fb_data.get("id")
 
     ig_caption = "✂️ كود الخصم الفعّال: " + code + "\n\n" + caption
-    ig_media_url = "https://graph.facebook.com/v21.0/" + str(IG_USER_ID) + "/media"
+    ig_media_url = "https://graph.facebook.com/v21.0/" + IG_USER_ID + "/media"
     c_res = requests.post(
         ig_media_url,
         data={"image_url": image_url, "caption": ig_caption, "access_token": IG_ACCESS_TOKEN},
@@ -270,7 +275,7 @@ def publish_all(image_url, caption, brand_name, code):
     ig_media_id = None
     if "id" in c_res:
         time.sleep(6)
-        ig_pub_url = "https://graph.facebook.com/v21.0/" + str(IG_USER_ID) + "/media_publish"
+        ig_pub_url = "https://graph.facebook.com/v21.0/" + IG_USER_ID + "/media_publish"
         p_res = requests.post(
             ig_pub_url,
             data={"creation_id": c_res["id"], "access_token": IG_ACCESS_TOKEN},
