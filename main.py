@@ -6,7 +6,7 @@ import time
 import random
 import datetime
 import requests
-from PIL import Image
+from PIL import Image, ImageFilter
 
 
 def get_env_clean(key):
@@ -75,7 +75,7 @@ def has_brand_logo(img):
     return False
 
 
-def prepare_clean_image(image_path):
+def prepare_clean_images(image_path):
     base = Image.open(image_path).convert("RGBA")
 
     if has_brand_logo(base):
@@ -101,12 +101,36 @@ def prepare_clean_image(image_path):
         else:
             print("Warning: logo file not found, continuing without logo.")
 
+    # 1. تجهيز صورة المنشور الأساسي بدون أي بيانات وصفية
     rgb_img = base.convert("RGB")
-    clean_img = Image.frombytes("RGB", rgb_img.size, rgb_img.tobytes())
+    clean_post_img = Image.frombytes("RGB", rgb_img.size, rgb_img.tobytes())
+    clean_post_path = "ready_to_post.jpg"
+    clean_post_img.save(clean_post_path, format="JPEG", quality=95, optimize=True)
 
-    clean_path = "ready_to_post.jpg"
-    clean_img.save(clean_path, format="JPEG", quality=95, optimize=True)
-    return clean_path
+    # 2. تجهيز صورة القصة المصورة بمقاس طولي 9:16 (1080x1920)
+    story_w, story_h = 1080, 1920
+    bg_img = clean_post_img.resize((story_w, story_h), Image.Resampling.LANCZOS)
+    bg_img = bg_img.filter(ImageFilter.GaussianBlur(radius=40))
+
+    # تغميق خفيف للخلفية المموهة لإبراز التصميم في المنتصف
+    dark_overlay = Image.new("RGBA", (story_w, story_h), (0, 0, 0, 55))
+    story_canvas = Image.alpha_composite(bg_img.convert("RGBA"), dark_overlay)
+
+    fg_img = clean_post_img.copy()
+    max_fg_w = int(story_w * 0.92)
+    max_fg_h = int(story_h * 0.72)
+    fg_img.thumbnail((max_fg_w, max_fg_h), Image.Resampling.LANCZOS)
+
+    paste_x = (story_w - fg_img.width) // 2
+    paste_y = (story_h - fg_img.height) // 2
+    story_canvas.paste(fg_img, (paste_x, paste_y))
+
+    story_rgb = story_canvas.convert("RGB")
+    clean_story_img = Image.frombytes("RGB", story_rgb.size, story_rgb.tobytes())
+    clean_story_path = "ready_story.jpg"
+    clean_story_img.save(clean_story_path, format="JPEG", quality=95, optimize=True)
+
+    return clean_post_path, clean_story_path
 
 
 def find_brand_images(code):
@@ -237,13 +261,58 @@ def build_first_comment(brand_name, code):
     return random.choice(templates)
 
 
-def publish_all(image_url, caption, brand_name, code):
+def publish_stories(story_url):
+    # نشر القصة على صفحة فيسبوك
+    try:
+        fb_upload_url = f"https://graph.facebook.com/v21.0/{FB_PAGE_ID}/photos"
+        up_res = requests.post(
+            fb_upload_url,
+            data={"url": story_url, "published": "false", "access_token": FB_ACCESS_TOKEN},
+            timeout=30
+        ).json()
+        if "id" in up_res:
+            fb_story_url = f"https://graph.facebook.com/v21.0/{FB_PAGE_ID}/photo_stories"
+            st_res = requests.post(
+                fb_story_url,
+                data={"photo_id": up_res["id"], "access_token": FB_ACCESS_TOKEN},
+                timeout=30
+            )
+            print("Facebook Story:", st_res.status_code, st_res.text)
+        else:
+            print("Facebook Story Upload Error:", up_res)
+    except Exception as e:
+        print("Facebook Story Error:", str(e))
+
+    # نشر القصة على حساب إنستغرام
+    try:
+        ig_media_url = f"https://graph.facebook.com/v21.0/{IG_USER_ID}/media"
+        c_res = requests.post(
+            ig_media_url,
+            data={"image_url": story_url, "media_type": "STORIES", "access_token": IG_ACCESS_TOKEN},
+            timeout=30
+        ).json()
+        if "id" in c_res:
+            time.sleep(6)
+            ig_pub_url = f"https://graph.facebook.com/v21.0/{IG_USER_ID}/media_publish"
+            p_res = requests.post(
+                ig_pub_url,
+                data={"creation_id": c_res["id"], "access_token": IG_ACCESS_TOKEN},
+                timeout=30
+            )
+            print("Instagram Story:", p_res.status_code, p_res.text)
+        else:
+            print("Instagram Story Create Error:", c_res)
+    except Exception as e:
+        print("Instagram Story Error:", str(e))
+
+
+def publish_all(post_url, story_url, caption, brand_name, code):
     if TG_BOT_TOKEN and TG_CHANNEL_ID:
         tg_msg = caption + "\n\n✂️ <b>اضغط على الكود للنسخ:</b>\n<code>" + code + "</code>"
         tg_url = "https://api.telegram.org/bot" + TG_BOT_TOKEN + "/sendPhoto"
         r_tg = requests.post(
             tg_url,
-            data={"chat_id": TG_CHANNEL_ID, "photo": image_url, "caption": tg_msg, "parse_mode": "HTML"},
+            data={"chat_id": TG_CHANNEL_ID, "photo": post_url, "caption": tg_msg, "parse_mode": "HTML"},
             timeout=30
         )
         print("Telegram:", r_tg.status_code, r_tg.text)
@@ -255,7 +324,7 @@ def publish_all(image_url, caption, brand_name, code):
     fb_url = "https://graph.facebook.com/v21.0/" + FB_PAGE_ID + "/photos"
     r_fb = requests.post(
         fb_url,
-        data={"url": image_url, "message": fb_msg, "feed_targeting": targeting, "access_token": FB_ACCESS_TOKEN},
+        data={"url": post_url, "message": fb_msg, "feed_targeting": targeting, "access_token": FB_ACCESS_TOKEN},
         timeout=30
     )
     print("Facebook:", r_fb.status_code, r_fb.text)
@@ -268,7 +337,7 @@ def publish_all(image_url, caption, brand_name, code):
     ig_media_url = "https://graph.facebook.com/v21.0/" + IG_USER_ID + "/media"
     c_res = requests.post(
         ig_media_url,
-        data={"image_url": image_url, "caption": ig_caption, "access_token": IG_ACCESS_TOKEN},
+        data={"image_url": post_url, "caption": ig_caption, "access_token": IG_ACCESS_TOKEN},
         timeout=30
     ).json()
 
@@ -287,6 +356,7 @@ def publish_all(image_url, caption, brand_name, code):
     else:
         print("Instagram Create Error:", c_res)
 
+    # 1. الانتظار 5 دقائق لنشر التعليق الأول التفاعلي
     if fb_post_id or ig_media_id:
         print("Waiting 5 minutes before posting the first comment...")
         time.sleep(300)
@@ -316,6 +386,15 @@ def publish_all(image_url, caption, brand_name, code):
             except Exception as e:
                 print("Instagram Comment Error:", str(e))
 
+        # 2. الانتظار دقيقتين إضافيتين (المجموع 7 دقائق بعد المنشور) لنشر القصة المصورة
+        print("Waiting 2 more minutes (7 minutes total after post) before publishing Stories...")
+        time.sleep(120)
+    else:
+        print("Waiting 7 minutes before publishing Stories...")
+        time.sleep(420)
+
+    publish_stories(story_url)
+
 
 if __name__ == "__main__":
     if os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch":
@@ -341,10 +420,12 @@ if __name__ == "__main__":
         print("No eligible Gulf brands with designs found.")
     else:
         print("Publishing:", brand_row["brand_name"], "| Image:", selected_image)
-        final_image = prepare_clean_image(selected_image)
-        hosted_url = upload_to_imgbb(final_image)
+        post_img_path, story_img_path = prepare_clean_images(selected_image)
+        hosted_post_url = upload_to_imgbb(post_img_path)
+        hosted_story_url = upload_to_imgbb(story_img_path)
+
         post_text = generate_marketing_copy(brand_row)
-        publish_all(hosted_url, post_text, brand_row["brand_name"], brand_row["code"])
+        publish_all(hosted_post_url, hosted_story_url, post_text, brand_row["brand_name"], brand_row["code"])
 
         log_data["posted_brands"].append(brand_row["brand_name"])
         log_data["design_counters"][brand_row["code"].strip().upper()] = next_counter
