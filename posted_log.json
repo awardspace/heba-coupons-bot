@@ -1,13 +1,9 @@
 {
   "date": "2026-12-02",
   "posted_brands": [
-    "Mamas & Papas | مامز اند بابز",
-    "H&M GCC | اتش اند ام",
-    "FirstCry | فيرست كراي",
-    "Bath & Body Works | باث اند بودي",
-    "Damas Jewellery | مجوهرات داماس",
-    "Temu | تيمو",
-    "Namshi | نمشي",
-    "Noon | نون"
-  ]
+    "Mamas & Papas | مامز اند بابز"
+  ],
+  "design_counters": {
+    "AA29": 1
+  }
 }
