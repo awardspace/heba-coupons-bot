@@ -182,7 +182,7 @@ def generate_marketing_copy(row):
         "1. استخدم الريال السعودي والدرهم الإماراتي فقط عند ذكر أي عملة.",
         "2. لا تضع أي روابط نهائياً.",
         "3. اطلب نسخ الكود ولصقه في خانة الكوبون قبل الدفع.",
-        "4. اختم المنشور بـ 3 هاشتاقات فقط لا غير: الأول ثابت وهو #كوبونات_الهبه ، والهاشتاقان الثاني والثالث يكونان رائجين ومتناسبين مع اسم المتجر ونوع منتجاته والترند في السعودية والإمارات."
+        "4. اختم المنشور بـ 7 هاشتاقات فقط لا غير: الأول ثابت وهو #كوبونات_الهبه ، والـ 6 هاشتاقات الباقية تكون رائجة ومتنوعة بين اسم المتجر بالعربي والإنجليزي ودول الخليج ونوع منتجات المتجر والترند الحالي في السعودية والإمارات."
     ]
     prompt = "\n".join(lines)
 
@@ -212,12 +212,23 @@ def generate_marketing_copy(row):
         "• كود الخصم: " + row["code"],
         "• انسخ الكود والصقه في خانة الكوبون قبل إتمام الدفع.",
         "",
-        "#كوبونات_الهبه #كود_خصم #عروض_السعودية"
+        "#كوبونات_الهبه #كود_خصم #تخفيضات #عروض_السعودية #عروض_الامارات #تسوق_اونلاين #خصومات"
     ]
     return "\n".join(fallback)
 
 
-def publish_all(image_url, caption, code):
+def build_first_comment(brand_name, code):
+    templates = [
+        f"لا تدفع السعر كامل! 🛍️ انسخ كود خصم {brand_name} ({code}) والصقه في خانة الكوبون قبل إتمام الدفع.. ضبط معك الكود؟",
+        f"وفّر على طلبك الحين من {brand_name} ✨ كود الخصم الفعّال: {code} — جربه في السلة قبل الدفع وشوف الفرق!",
+        f"تذكير سريع قبل ما تطلب من {brand_name} 💡 لا تنسَ تستخدم الكود ({code}) في خانة الكوبون.. كم طلع لك الخصم؟",
+        f"للي يجهزون سلتهم من {brand_name} الآن 🛒 هذا كود الخصم جاهز للنسخ: {code} — فعّله قبل الدفع ولا تفوّت التوفير!",
+        f"كود خصم {brand_name} شغّال ومجرّب ✅ انسخ ({code}) وحطه في خانة الكوبون قبل الدفع.. شاركنا تجربتك!"
+    ]
+    return random.choice(templates)
+
+
+def publish_all(image_url, caption, brand_name, code):
     if TG_BOT_TOKEN and TG_CHANNEL_ID:
         tg_msg = caption + "\n\n✂️ <b>اضغط على الكود للنسخ:</b>\n<code>" + code + "</code>"
         tg_url = "https://api.telegram.org/bot" + TG_BOT_TOKEN + "/sendPhoto"
@@ -239,6 +250,10 @@ def publish_all(image_url, caption, code):
         timeout=30
     )
     print("Facebook:", r_fb.status_code, r_fb.text)
+    fb_post_id = None
+    if r_fb.status_code == 200:
+        fb_data = r_fb.json()
+        fb_post_id = fb_data.get("post_id") or fb_data.get("id")
 
     ig_caption = "✂️ كود الخصم الفعّال: " + code + "\n\n" + caption
     ig_media_url = "https://graph.facebook.com/v21.0/" + str(IG_USER_ID) + "/media"
@@ -248,6 +263,7 @@ def publish_all(image_url, caption, code):
         timeout=30
     ).json()
 
+    ig_media_id = None
     if "id" in c_res:
         time.sleep(6)
         ig_pub_url = "https://graph.facebook.com/v21.0/" + str(IG_USER_ID) + "/media_publish"
@@ -257,11 +273,48 @@ def publish_all(image_url, caption, code):
             timeout=30
         )
         print("Instagram:", p_res.status_code, p_res.text)
+        if p_res.status_code == 200:
+            ig_media_id = p_res.json().get("id")
     else:
         print("Instagram Create Error:", c_res)
 
+    if fb_post_id or ig_media_id:
+        print("Waiting 5 minutes before posting the first comment...")
+        time.sleep(300)
+        comment_text = build_first_comment(brand_name, code)
+
+        if fb_post_id:
+            try:
+                fb_comment_url = f"https://graph.facebook.com/v21.0/{fb_post_id}/comments"
+                r_fb_c = requests.post(
+                    fb_comment_url,
+                    data={"message": comment_text, "access_token": FB_ACCESS_TOKEN},
+                    timeout=30
+                )
+                print("Facebook First Comment:", r_fb_c.status_code, r_fb_c.text)
+            except Exception as e:
+                print("Facebook Comment Error:", str(e))
+
+        if ig_media_id:
+            try:
+                ig_comment_url = f"https://graph.facebook.com/v21.0/{ig_media_id}/comments"
+                r_ig_c = requests.post(
+                    ig_comment_url,
+                    data={"message": comment_text, "access_token": IG_ACCESS_TOKEN},
+                    timeout=30
+                )
+                print("Instagram First Comment:", r_ig_c.status_code, r_ig_c.text)
+            except Exception as e:
+                print("Instagram Comment Error:", str(e))
+
 
 if __name__ == "__main__":
+    # تأخير عشوائي بين 1 و 25 دقيقة في التشغيل المجدول لتبدو أوقات النشر طبيعية وغير متكررة
+    if os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch":
+        delay_seconds = random.randint(60, 1500)
+        print(f"Scheduled run: waiting {delay_seconds // 60}m {delay_seconds % 60}s for natural timing...")
+        time.sleep(delay_seconds)
+
     log_data = load_log()
     brand_row, selected_image = get_next_eligible_brand(log_data["posted_brands"])
 
@@ -277,7 +330,7 @@ if __name__ == "__main__":
         final_image = prepare_clean_image(selected_image)
         hosted_url = upload_to_imgbb(final_image)
         post_text = generate_marketing_copy(brand_row)
-        publish_all(hosted_url, post_text, brand_row["code"])
+        publish_all(hosted_url, post_text, brand_row["brand_name"], brand_row["code"])
 
         log_data["posted_brands"].append(brand_row["brand_name"])
         save_log(log_data)
