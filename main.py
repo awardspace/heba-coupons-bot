@@ -35,9 +35,12 @@ def load_log():
     if os.path.exists(LOG_FILE):
         with open(LOG_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-        if isinstance(data.get("posted_brands"), list):
-            return data
-    return {"posted_brands": []}
+        if not isinstance(data.get("posted_brands"), list):
+            data["posted_brands"] = []
+        if not isinstance(data.get("design_counters"), dict):
+            data["design_counters"] = {}
+        return data
+    return {"posted_brands": [], "design_counters": {}}
 
 
 def save_log(log_data):
@@ -119,7 +122,7 @@ def find_brand_images(code):
     return sorted(matched)
 
 
-def get_next_eligible_brand(posted_brands):
+def get_next_eligible_brand(posted_brands, design_counters):
     res = requests.get(SHEET_CSV_URL, timeout=30)
     res.encoding = "utf-8"
     reader = csv.DictReader(io.StringIO(res.text))
@@ -144,11 +147,12 @@ def get_next_eligible_brand(posted_brands):
             print("Skipping (no design uploaded yet for code):", code)
             continue
 
-        day_num = get_riyadh_now().timetuple().tm_yday
-        chosen_img = imgs[day_num % len(imgs)]
-        return row, chosen_img
+        code_key = code.upper()
+        current_idx = design_counters.get(code_key, 0)
+        chosen_img = imgs[current_idx % len(imgs)]
+        return row, chosen_img, current_idx + 1
 
-    return None, None
+    return None, None, 0
 
 
 def upload_to_imgbb(image_path):
@@ -309,19 +313,24 @@ def publish_all(image_url, caption, brand_name, code):
 
 
 if __name__ == "__main__":
-    # تأخير عشوائي بين 1 و 25 دقيقة في التشغيل المجدول لتبدو أوقات النشر طبيعية وغير متكررة
     if os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch":
         delay_seconds = random.randint(60, 1500)
         print(f"Scheduled run: waiting {delay_seconds // 60}m {delay_seconds % 60}s for natural timing...")
         time.sleep(delay_seconds)
 
     log_data = load_log()
-    brand_row, selected_image = get_next_eligible_brand(log_data["posted_brands"])
+    brand_row, selected_image, next_counter = get_next_eligible_brand(
+        log_data["posted_brands"],
+        log_data["design_counters"]
+    )
 
     if not brand_row and log_data["posted_brands"]:
         print("Full cycle completed! Starting a new rotation...")
         log_data["posted_brands"] = []
-        brand_row, selected_image = get_next_eligible_brand([])
+        brand_row, selected_image, next_counter = get_next_eligible_brand(
+            [],
+            log_data["design_counters"]
+        )
 
     if not brand_row:
         print("No eligible Gulf brands with designs found.")
@@ -333,4 +342,5 @@ if __name__ == "__main__":
         publish_all(hosted_url, post_text, brand_row["brand_name"], brand_row["code"])
 
         log_data["posted_brands"].append(brand_row["brand_name"])
+        log_data["design_counters"][brand_row["code"].strip().upper()] = next_counter
         save_log(log_data)
