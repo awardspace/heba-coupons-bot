@@ -3,6 +3,10 @@ name: Auto Publish Gulf Coupons
 on:
   workflow_dispatch:
 
+concurrency:
+  group: coupon-publisher-lock
+  cancel-in-progress: false
+
 permissions:
   contents: write
 
