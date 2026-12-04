@@ -30,6 +30,7 @@ IG_ACCESS_TOKEN = get_env_clean("IG_ACCESS_TOKEN")
 LOG_FILE = "posted_log.json"
 IMAGES_DIR = "images"
 PAGE_LOGO_FILE = "الشعار.jpg"
+MIN_HOURS_BETWEEN_POSTS = 2
 
 
 def get_riyadh_now():
@@ -46,7 +47,7 @@ def load_log():
         if not isinstance(data.get("design_counters"), dict):
             data["design_counters"] = {}
         return data
-    return {"posted_brands": [], "design_counters": {}}
+    return {"posted_brands": [], "design_counters": {}, "last_post_ts": 0}
 
 
 def save_log(log_data):
@@ -101,18 +102,15 @@ def prepare_clean_images(image_path):
         else:
             print("Warning: logo file not found, continuing without logo.")
 
-    # 1. تجهيز صورة المنشور الأساسي بدون أي بيانات وصفية
     rgb_img = base.convert("RGB")
     clean_post_img = Image.frombytes("RGB", rgb_img.size, rgb_img.tobytes())
     clean_post_path = "ready_to_post.jpg"
     clean_post_img.save(clean_post_path, format="JPEG", quality=95, optimize=True)
 
-    # 2. تجهيز صورة القصة المصورة بمقاس طولي 9:16 (1080x1920)
     story_w, story_h = 1080, 1920
     bg_img = clean_post_img.resize((story_w, story_h), Image.Resampling.LANCZOS)
     bg_img = bg_img.filter(ImageFilter.GaussianBlur(radius=40))
 
-    # تغميق خفيف للخلفية المموهة لإبراز التصميم في المنتصف
     dark_overlay = Image.new("RGBA", (story_w, story_h), (0, 0, 0, 55))
     story_canvas = Image.alpha_composite(bg_img.convert("RGBA"), dark_overlay)
 
@@ -262,7 +260,6 @@ def build_first_comment(brand_name, code):
 
 
 def publish_stories(story_url):
-    # نشر القصة على صفحة فيسبوك
     try:
         fb_upload_url = f"https://graph.facebook.com/v21.0/{FB_PAGE_ID}/photos"
         up_res = requests.post(
@@ -283,7 +280,6 @@ def publish_stories(story_url):
     except Exception as e:
         print("Facebook Story Error:", str(e))
 
-    # نشر القصة على حساب إنستغرام
     try:
         ig_media_url = f"https://graph.facebook.com/v21.0/{IG_USER_ID}/media"
         c_res = requests.post(
@@ -292,7 +288,7 @@ def publish_stories(story_url):
             timeout=30
         ).json()
         if "id" in c_res:
-            time.sleep(6)
+            time.sleep(10)
             ig_pub_url = f"https://graph.facebook.com/v21.0/{IG_USER_ID}/media_publish"
             p_res = requests.post(
                 ig_pub_url,
@@ -356,7 +352,6 @@ def publish_all(post_url, story_url, caption, brand_name, code):
     else:
         print("Instagram Create Error:", c_res)
 
-    # 1. الانتظار 5 دقائق لنشر التعليق الأول التفاعلي
     if fb_post_id or ig_media_id:
         print("Waiting 5 minutes before posting the first comment...")
         time.sleep(300)
@@ -386,7 +381,6 @@ def publish_all(post_url, story_url, caption, brand_name, code):
             except Exception as e:
                 print("Instagram Comment Error:", str(e))
 
-        # 2. الانتظار دقيقتين إضافيتين (المجموع 7 دقائق بعد المنشور) لنشر القصة المصورة
         print("Waiting 2 more minutes (7 minutes total after post) before publishing Stories...")
         time.sleep(120)
     else:
@@ -397,12 +391,21 @@ def publish_all(post_url, story_url, caption, brand_name, code):
 
 
 if __name__ == "__main__":
+    log_data = load_log()
+    now_ts = int(time.time())
+    last_ts = int(log_data.get("last_post_ts", 0))
+
+    # حماية من النشر المزدوج: منع أي نشر جديد إذا مر أقل من ساعتين على آخر منشور
+    if os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch" and (now_ts - last_ts) < (MIN_HOURS_BETWEEN_POSTS * 3600):
+        print("Duplicate trigger blocked: a post was already published recently.")
+        exit(0)
+
     if os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch":
         delay_seconds = random.randint(60, 1500)
         print(f"Scheduled run: waiting {delay_seconds // 60}m {delay_seconds % 60}s for natural timing...")
         time.sleep(delay_seconds)
+        log_data = load_log()
 
-    log_data = load_log()
     brand_row, selected_image, next_counter = get_next_eligible_brand(
         log_data["posted_brands"],
         log_data["design_counters"]
@@ -429,4 +432,5 @@ if __name__ == "__main__":
 
         log_data["posted_brands"].append(brand_row["brand_name"])
         log_data["design_counters"][brand_row["code"].strip().upper()] = next_counter
+        log_data["last_post_ts"] = int(time.time())
         save_log(log_data)
