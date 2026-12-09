@@ -391,18 +391,19 @@ def publish_all(post_url, story_url, caption, brand_name, code):
 
 
 if __name__ == "__main__":
+    is_manual_test = os.getenv("TEST_NOW", "false").lower() == "true"
     log_data = load_log()
     now_ts = int(time.time())
     last_ts = int(log_data.get("last_post_ts", 0))
 
     # حماية من النشر المزدوج: منع أي نشر جديد إذا مر أقل من ساعتين على آخر منشور
-    if os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch" and (now_ts - last_ts) < (MIN_HOURS_BETWEEN_POSTS * 3600):
+    if not is_manual_test and (now_ts - last_ts) < (MIN_HOURS_BETWEEN_POSTS * 3600):
         print("Duplicate trigger blocked: a post was already published recently.")
         exit(0)
 
-    if os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch":
+    if not is_manual_test:
         delay_seconds = random.randint(60, 1500)
-        print(f"Scheduled run: waiting {delay_seconds // 60}m {delay_seconds % 60}s for natural timing...")
+        print(f"Cron-job run: waiting {delay_seconds // 60}m {delay_seconds % 60}s for natural timing...")
         time.sleep(delay_seconds)
         log_data = load_log()
 
