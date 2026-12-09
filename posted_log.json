@@ -1,11 +1,12 @@
 {
   "date": "2026-12-02",
   "posted_brands": [
-    "Mamas & Papas | مامز اند بابز"
+    "Mamas & Papas | مامز اند بابز",
+    "H&M GCC | اتش اند ام"
   ],
   "design_counters": {
     "AA29": 4,
-    "A3IT": 3,
+    "A3IT": 4,
     "BF38": 3,
     "AJ92": 3,
     "D90": 3,
@@ -13,5 +14,5 @@
     "FRR": 3,
     "GD6": 3
   },
-  "last_post_ts": 1796818228
+  "last_post_ts": 1796819307
 }
