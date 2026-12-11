@@ -5,7 +5,8 @@
     "H&M GCC | اتش اند ام",
     "FirstCry | فيرست كراي",
     "Bath & Body Works | باث اند بودي",
-    "Damas Jewellery | مجوهرات داماس"
+    "Damas Jewellery | مجوهرات داماس",
+    "Temu | تيمو"
   ],
   "design_counters": {
     "AA29": 4,
@@ -13,9 +14,9 @@
     "BF38": 4,
     "AJ92": 4,
     "D90": 4,
-    "TED70": 3,
+    "TED70": 4,
     "FRR": 3,
     "GD6": 3
   },
-  "last_post_ts": 1796930935
+  "last_post_ts": 1797012733
 }
