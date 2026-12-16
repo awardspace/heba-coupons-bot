@@ -2,17 +2,18 @@
   "date": "2026-12-02",
   "posted_brands": [
     "Mamas & Papas | مامز اند بابز",
-    "H&M GCC | اتش اند ام"
+    "H&M GCC | اتش اند ام",
+    "FirstCry | فيرست كراي"
   ],
   "design_counters": {
     "AA29": 5,
     "A3IT": 5,
-    "BF38": 4,
+    "BF38": 5,
     "AJ92": 4,
     "D90": 4,
     "TED70": 4,
     "FRR": 4,
     "GD6": 4
   },
-  "last_post_ts": 1797359332
+  "last_post_ts": 1797444797
 }
